@@ -55,8 +55,11 @@ jobs:
       image: ${{ steps.build.outputs.image }}
 
     steps:
+
       - name: Checkout Code
         uses: actions/checkout@v4
+
+      # AWS AUTHENTICATION
 
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v4
@@ -65,44 +68,66 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ secrets.AWS_REGION }}
 
+      # ECR LOGIN
+
       - name: Login to Amazon ECR
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
+
+      # BUILD AND PUSH
 
       - name: Build and Push Docker Image
         id: build
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY_NAME }}
+          ECR_REPOSITORY: travelagent
           IMAGE_TAG: ${{ github.sha }}
 
         run: |
           set -euo pipefail
 
-          test -n "$ECR_REGISTRY"
-          test -n "$ECR_REPOSITORY"
+          echo "Validating ECR configuration..."
 
-          IMAGE="$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          if [ -z "$ECR_REGISTRY" ]; then
+            echo "::error::ECR registry is empty"
+            exit 1
+          fi
+
+          if [ -z "$ECR_REPOSITORY" ]; then
+            echo "::error::ECR repository is empty"
+            exit 1
+          fi
+
+          if [ -z "$IMAGE_TAG" ]; then
+            echo "::error::Image tag is empty"
+            exit 1
+          fi
+
+          IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}"
 
           echo "Building Docker image..."
 
           docker build -t "$IMAGE" .
 
-          echo "Pushing Docker image..."
+          echo "Pushing Docker image to Amazon ECR..."
 
           docker push "$IMAGE"
 
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
 
-          echo "Image pushed successfully"
+          echo "Docker image pushed successfully"
+
+          echo "Image URI: $IMAGE"
 
   # ==========================================
-  # 3. DEPLOY TO EC2
+  # 3. CONTINUOUS DEPLOYMENT TO EC2
   # ==========================================
 
   continuous-deployment:
     name: Deploy to EC2
-    needs: build-and-push-ecr-image
+
+    needs:
+      - build-and-push-ecr-image
 
     runs-on: [self-hosted, linux, x64, travelmultiagent-ec2]
 
@@ -110,6 +135,8 @@ jobs:
 
     steps:
 
+      # AWS AUTHENTICATION
+
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -117,19 +144,48 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ secrets.AWS_REGION }}
 
+      # ECR LOGIN
+
       - name: Login to Amazon ECR
         uses: aws-actions/amazon-ecr-login@v2
+
+      # RECEIVE IMAGE URI
+
+      - name: Validate Docker Image URI
+        env:
+          IMAGE: ${{ needs.build-and-push-ecr-image.outputs.image }}
+
+        run: |
+          set -euo pipefail
+
+          if [ -z "$IMAGE" ]; then
+            echo "::error::Docker image URI is empty"
+            exit 1
+          fi
+
+          echo "Image URI received successfully"
+
+      # PULL IMAGE
 
       - name: Pull Docker Image
         env:
           IMAGE: ${{ needs.build-and-push-ecr-image.outputs.image }}
+
         run: |
           set -euo pipefail
+
+          if [ -z "$IMAGE" ]; then
+            echo "::error::IMAGE variable is empty"
+            exit 1
+          fi
+
+          echo "Pulling Docker image..."
+
           docker pull "$IMAGE"
 
-      # ======================================
+          echo "Docker image pulled successfully"
+
       # VALIDATE CONFIGURATION
-      # ======================================
 
       - name: Validate Application Configuration
         env:
@@ -163,40 +219,37 @@ jobs:
           )
 
           for name in "${REQUIRED[@]}"; do
+
             if [ -z "${!name:-}" ]; then
               echo "::error::Missing configuration: $name"
               exit 1
             fi
+
           done
 
-          echo "Configuration validation successful"
+          echo "Application configuration validated"
 
-      # ======================================
-      # SAVE PREVIOUS CONTAINER
-      # ======================================
+      # SAVE PREVIOUS DEPLOYMENT
 
       - name: Save Previous Deployment
         id: previous
+
         run: |
           set -euo pipefail
 
-          PREVIOUS=$(docker inspect \
+          PREVIOUS_IMAGE=$(docker inspect \
             --format '{{.Config.Image}}' \
             travelmultiagent 2>/dev/null || true)
 
-          echo "image=$PREVIOUS" >> "$GITHUB_OUTPUT"
+          echo "image=$PREVIOUS_IMAGE" >> "$GITHUB_OUTPUT"
 
-      # ======================================
       # STOP OLD CONTAINER
-      # ======================================
 
       - name: Stop Old Container
         run: |
           docker rm -f travelmultiagent || true
 
-      # ======================================
       # START NEW CONTAINER
-      # ======================================
 
       - name: Start New Container
         env:
@@ -218,6 +271,11 @@ jobs:
         run: |
           set -euo pipefail
 
+          if [ -z "$IMAGE" ]; then
+            echo "::error::Docker image URI missing"
+            exit 1
+          fi
+
           docker run -d \
             --name travelmultiagent \
             --restart unless-stopped \
@@ -234,34 +292,31 @@ jobs:
             -p 8000:8000 \
             "$IMAGE"
 
-          echo "New container started"
+          echo "Application container started"
 
-      # ======================================
       # DEBUG CONTAINER
-      # ======================================
 
-      - name: Debug Container Startup
+      - name: Debug Container
         run: |
           sleep 5
 
-          echo "========== CONTAINER STATUS =========="
+          echo "========== DOCKER STATUS =========="
+
           docker ps -a
 
           echo "========== APPLICATION LOGS =========="
+
           docker logs --tail 100 travelmultiagent || true
 
-      # ======================================
       # HEALTH CHECK
-      # ======================================
 
       - name: Verify Deployment
-        id: healthcheck
         run: |
           set -euo pipefail
 
-          echo "Checking application health..."
-
           HEALTHY=false
+
+          echo "Checking application health..."
 
           for i in $(seq 1 30); do
 
@@ -274,16 +329,20 @@ jobs:
               break
             fi
 
-            if curl --fail --silent --show-error \
+            if curl --fail --silent \
               http://127.0.0.1:8000/ \
               -o /dev/null; then
 
               HEALTHY=true
+
               echo "Application is healthy"
+
               break
+
             fi
 
-            echo "Attempt $i/30 failed. Waiting 5 seconds..."
+            echo "Health check attempt $i/30"
+
             sleep 5
 
           done
@@ -292,21 +351,23 @@ jobs:
 
             echo "::error::Application health check failed"
 
-            echo "========== DOCKER STATUS =========="
+            echo "========== CONTAINER STATUS =========="
+
             docker ps -a
 
             echo "========== APPLICATION LOGS =========="
+
             docker logs --tail 200 travelmultiagent || true
 
             exit 1
+
           fi
 
-      # ======================================
-      # ROLLBACK IF DEPLOYMENT FAILS
-      # ======================================
+      # ROLLBACK
 
       - name: Rollback Previous Deployment
         if: failure() && steps.previous.outputs.image != ''
+
         env:
           PREVIOUS_IMAGE: ${{ steps.previous.outputs.image }}
 
@@ -326,7 +387,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "Rolling back to previous image..."
+          echo "Rolling back previous deployment..."
 
           docker rm -f travelmultiagent || true
 
@@ -346,11 +407,9 @@ jobs:
             -p 8000:8000 \
             "$PREVIOUS_IMAGE"
 
-          echo "Previous container restarted"
+          echo "Previous deployment restored"
 
-      # ======================================
       # CLEANUP
-      # ======================================
 
       - name: Clean Unused Docker Images
         if: always()
