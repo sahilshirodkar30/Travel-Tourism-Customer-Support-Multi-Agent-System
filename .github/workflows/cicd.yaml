@@ -1,425 +1,133 @@
-
 name: Travel Multi-Agent AI - CI/CD
 
 on:
   push:
-    branches:
-      - main
-    paths-ignore:
-      - README.md
+    branches: [main]
+    paths-ignore: [README.md]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+env:
+  ECR_REPOSITORY: travelagent
+  CONTAINER: travelmultiagent
+
 jobs:
-
-  # ==========================================
-  # JOB 1: INTEGRATION CHECKS
-  # ==========================================
-
   integration:
-    name: Integration Checks
+    name: Integration checks
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - run: python -m compileall -q app
 
-      - name: Compile Python Files
-        run: |
-          set -euo pipefail
-          python -m compileall -q app main.py
-
-  # ==========================================
-  # JOB 2: BUILD AND PUSH TO AWS ECR
-  # ==========================================
-
-  build-and-push-ecr-image:
-    name: Build and Push Docker Image
-    runs-on: ubuntu-latest
+  build:
+    name: Build and push to ECR
     needs: integration
+    runs-on: ubuntu-latest
     environment: production
-
     outputs:
-      image: ${{ steps.build-image.outputs.image_uri }}
-
+      tag: ${{ steps.push.outputs.tag }}
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ secrets.AWS_REGION }}
 
-      - name: Login to Amazon ECR
-        id: login-ecr
+      - id: ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Verify ECR Repository
-        run: |
-          set -euo pipefail
-
-          aws ecr describe-repositories \
-            --repository-names travelagent
-
-      - name: Build and Push Docker Image
-        id: build-image
+      - name: Build, smoke test and push
+        id: push
         env:
-          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-          ECR_REPOSITORY: travelagent
-          IMAGE_TAG: ${{ github.sha }}
-
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
         run: |
-          set -euo pipefail
+          docker build -t "$IMAGE" .
+          docker run --rm "$IMAGE" python -c "import app.main"
+          docker push "$IMAGE"
+          echo "tag=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
 
-          if [ -z "$ECR_REGISTRY" ]; then
-            echo "::error::ECR registry is empty"
-            exit 1
-          fi
-
-          IMAGE_URI="${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}"
-
-          echo "================================"
-          echo "Building Docker Image"
-          echo "$IMAGE_URI"
-          echo "================================"
-
-          docker build -t "$IMAGE_URI" .
-
-          echo "Pushing Docker image to ECR..."
-
-          docker push "$IMAGE_URI"
-
-          # Export image URI as step output
-          echo "image_uri=$IMAGE_URI" >> "$GITHUB_OUTPUT"
-
-          echo "Docker image successfully pushed."
-
-      - name: Verify Build Output
-        env:
-          BUILT_IMAGE: ${{ steps.build-image.outputs.image_uri }}
-        run: |
-          set -euo pipefail
-
-          if [ -z "$BUILT_IMAGE" ]; then
-            echo "::error::Build output image is empty"
-            exit 1
-          fi
-
-          echo "Build output received successfully:"
-          echo "$BUILT_IMAGE"
-
-  # ==========================================
-  # JOB 3: DEPLOY TO EC2 SELF-HOSTED RUNNER
-  # ==========================================
-
-  continuous-deployment:
+  deploy:
     name: Deploy to EC2
-
-    runs-on:
-      - self-hosted
-      - linux
-      - x64
-      - travelmultiagent-ec2
-
-    needs:
-      - build-and-push-ecr-image
-
+    needs: build
+    runs-on: [self-hosted, linux, x64, travelmultiagent-ec2]
     environment: production
-
     env:
-      IMAGE: ${{ needs.build-and-push-ecr-image.outputs.image }}
-
+      AWS_REGION: ${{ secrets.AWS_REGION }}
     steps:
-
-      # ----------------------------------------
-      # STEP 1: VERIFY IMAGE URI
-      # ----------------------------------------
-
-      - name: Verify Docker Image URI
-        run: |
-          set -euo pipefail
-
-          echo "Checking Docker image URI..."
-
-          if [ -z "${IMAGE:-}" ]; then
-            echo "::error::Docker image URI is empty"
-            exit 1
-          fi
-
-          echo "Image URI received successfully:"
-          echo "$IMAGE"
-
-      # ----------------------------------------
-      # STEP 2: CONFIGURE AWS
-      # ----------------------------------------
-
-      - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ secrets.AWS_REGION }}
-
-      # ----------------------------------------
-      # STEP 3: LOGIN TO ECR
-      # ----------------------------------------
-
-      - name: Login to Amazon ECR
+      # Uses the IAM role attached to the EC2 instance (no access keys here)
+      - id: ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      # ----------------------------------------
-      # STEP 4: PULL IMAGE
-      # ----------------------------------------
-
-      - name: Pull Docker Image
-        run: |
-          set -euo pipefail
-
-          echo "Pulling Docker image..."
-
-          docker pull "$IMAGE"
-
-          echo "Docker image pulled successfully."
-
-      # ----------------------------------------
-      # STEP 5: VALIDATE ENVIRONMENT VARIABLES
-      # ----------------------------------------
-
-      - name: Validate Application Environment Variables
+      - name: Pull image
         env:
-          ATEVE_API_KEY: ${{ secrets.ATEVE_API_KEY }}
-          ATEVE_BASE_URL: ${{ vars.ATEVE_BASE_URL }}
-          ATEVE_MEDIA_BASE_URL: ${{ vars.ATEVE_MEDIA_BASE_URL }}
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ needs.build.outputs.tag }}
+        run: docker pull "$IMAGE"
 
+      - name: Deploy with rollback
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ needs.build.outputs.tag }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          GROQ_MODEL: ${{ vars.GROQ_MODEL }}
-          LLM_PROVIDER: ${{ vars.LLM_PROVIDER }}
-
           PINECONE_API_KEY: ${{ secrets.PINECONE_API_KEY }}
-          PINECONE_INDEX_NAME: ${{ vars.PINECONE_INDEX_NAME }}
-          PINECONE_CLOUD: ${{ vars.PINECONE_CLOUD }}
-          PINECONE_REGION: ${{ vars.PINECONE_REGION }}
-
+          ATEVE_API_KEY: ${{ secrets.ATEVE_API_KEY }}
+          LLM_PROVIDER: ${{ vars.LLM_PROVIDER || 'groq' }}
+          GROQ_MODEL: ${{ vars.GROQ_MODEL || 'openai/gpt-oss-120b' }}
+          PINECONE_INDEX_NAME: ${{ vars.PINECONE_INDEX_NAME || 'travel-support-memory-minilm' }}
+          PINECONE_CLOUD: ${{ vars.PINECONE_CLOUD || 'aws' }}
+          PINECONE_REGION: ${{ vars.PINECONE_REGION || 'us-east-1' }}
         run: |
           set -euo pipefail
 
-          REQUIRED_VARS=(
-            ATEVE_API_KEY
-            ATEVE_BASE_URL
-            ATEVE_MEDIA_BASE_URL
-            GROQ_API_KEY
-            GROQ_MODEL
-            LLM_PROVIDER
-            PINECONE_API_KEY
-            PINECONE_INDEX_NAME
-            PINECONE_CLOUD
-            PINECONE_REGION
-          )
-
-          for VAR in "${REQUIRED_VARS[@]}"; do
-            if [ -z "${!VAR:-}" ]; then
-              echo "::error::Missing required variable: $VAR"
-              exit 1
-            fi
+          for v in GROQ_API_KEY PINECONE_API_KEY ATEVE_API_KEY; do
+            [ -n "${!v}" ] || { echo "::error::Missing secret $v"; exit 1; }
           done
 
-          echo "All application environment variables are configured."
+          ENV_FILE="$HOME/travelmultiagent.env"
+          umask 077
+          for v in GROQ_API_KEY PINECONE_API_KEY ATEVE_API_KEY LLM_PROVIDER \
+                   GROQ_MODEL PINECONE_INDEX_NAME PINECONE_CLOUD PINECONE_REGION; do
+            printf '%s=%s\n' "$v" "${!v}"
+          done > "$ENV_FILE"
 
-      # ----------------------------------------
-      # STEP 6: SAVE PREVIOUS DEPLOYMENT
-      # ----------------------------------------
-
-      - name: Save Previous Deployment
-        id: previous
-        run: |
-          set -euo pipefail
-
-          if docker inspect travelmultiagent >/dev/null 2>&1; then
-
-            PREVIOUS_IMAGE=$(docker inspect \
-              --format='{{.Config.Image}}' travelmultiagent)
-
-            echo "image=$PREVIOUS_IMAGE" >> "$GITHUB_OUTPUT"
-
-            echo "Previous image: $PREVIOUS_IMAGE"
-
-          else
-
-            echo "image=" >> "$GITHUB_OUTPUT"
-
-            echo "No previous deployment found."
-
+          # Keep the old container (with its settings) until the new one is healthy
+          docker rm -f "${CONTAINER}-old" 2>/dev/null || true
+          if docker inspect "$CONTAINER" >/dev/null 2>&1; then
+            docker stop "$CONTAINER"
+            docker rename "$CONTAINER" "${CONTAINER}-old"
           fi
 
-      # ----------------------------------------
-      # STEP 7: STOP EXISTING CONTAINER
-      # ----------------------------------------
-
-      - name: Stop Existing Container
-        run: |
-          set -euo pipefail
-
-          if docker inspect travelmultiagent >/dev/null 2>&1; then
-
-            docker stop travelmultiagent || true
-
-            docker rm travelmultiagent || true
-
-          fi
-
-      # ----------------------------------------
-      # STEP 8: DEPLOY NEW CONTAINER
-      # ----------------------------------------
-
-      - name: Deploy New Container
-        env:
-          ATEVE_API_KEY: ${{ secrets.ATEVE_API_KEY }}
-          ATEVE_BASE_URL: ${{ vars.ATEVE_BASE_URL }}
-          ATEVE_MEDIA_BASE_URL: ${{ vars.ATEVE_MEDIA_BASE_URL }}
-
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          GROQ_MODEL: ${{ vars.GROQ_MODEL }}
-          LLM_PROVIDER: ${{ vars.LLM_PROVIDER }}
-
-          PINECONE_API_KEY: ${{ secrets.PINECONE_API_KEY }}
-          PINECONE_INDEX_NAME: ${{ vars.PINECONE_INDEX_NAME }}
-          PINECONE_CLOUD: ${{ vars.PINECONE_CLOUD }}
-          PINECONE_REGION: ${{ vars.PINECONE_REGION }}
-
-        run: |
-          set -euo pipefail
-
-          docker run -d \
-            --name travelmultiagent \
-            --restart unless-stopped \
-            -p 8000:8000 \
-            -e ATEVE_API_KEY="$ATEVE_API_KEY" \
-            -e ATEVE_BASE_URL="$ATEVE_BASE_URL" \
-            -e ATEVE_MEDIA_BASE_URL="$ATEVE_MEDIA_BASE_URL" \
-            -e GROQ_API_KEY="$GROQ_API_KEY" \
-            -e GROQ_MODEL="$GROQ_MODEL" \
-            -e LLM_PROVIDER="$LLM_PROVIDER" \
-            -e PINECONE_API_KEY="$PINECONE_API_KEY" \
-            -e PINECONE_INDEX_NAME="$PINECONE_INDEX_NAME" \
-            -e PINECONE_CLOUD="$PINECONE_CLOUD" \
-            -e PINECONE_REGION="$PINECONE_REGION" \
-            "$IMAGE"
-
-          echo "Container deployment command completed."
-
-      # ----------------------------------------
-      # STEP 9: VERIFY APPLICATION HEALTH
-      # ----------------------------------------
-
-      - name: Verify Deployment Health
-        id: health
-        run: |
-          set -euo pipefail
-
-          echo "Waiting for application startup..."
-
-          for i in $(seq 1 30); do
-
-            if ! docker inspect \
-              -f '{{.State.Running}}' \
-              travelmultiagent 2>/dev/null | grep -qx true; then
-
-              echo "::error::Container is not running"
-
-              docker ps -a
-
-              docker logs --tail 200 travelmultiagent || true
-
-              exit 1
+          rollback() {
+            docker logs --tail 200 "$CONTAINER" || true
+            docker rm -f "$CONTAINER" 2>/dev/null || true
+            if docker inspect "${CONTAINER}-old" >/dev/null 2>&1; then
+              docker rename "${CONTAINER}-old" "$CONTAINER"
+              docker start "$CONTAINER"
+              echo "Rolled back to the previous version."
             fi
+          }
+          trap rollback ERR
 
-            if curl --fail --silent \
-              http://127.0.0.1:8000/ \
-              -o /dev/null; then
+          docker run -d --name "$CONTAINER" --restart unless-stopped \
+            --log-opt max-size=10m --log-opt max-file=3 \
+            --env-file "$ENV_FILE" -p 8000:8000 "$IMAGE"
 
-              echo "Application is responding successfully."
-
-              exit 0
-            fi
-
-            echo "Health check attempt $i/30..."
-
+          healthy=false
+          for i in $(seq 1 36); do
+            if curl -fs -o /dev/null http://127.0.0.1:8000/; then healthy=true; break; fi
             sleep 5
-
           done
+          $healthy || false
 
-          echo "::error::Application health check failed"
-
-          echo "Container status:"
-
-          docker ps -a
-
-          echo "Container logs:"
-
-          docker logs --tail 200 travelmultiagent || true
-
-          exit 1
-
-      # ----------------------------------------
-      # STEP 10: ROLLBACK ON FAILURE
-      # ----------------------------------------
-
-      - name: Rollback Previous Deployment
-        if: failure()
-        env:
-          PREVIOUS_IMAGE: ${{ steps.previous.outputs.image }}
-        run: |
-          set -euo pipefail
-
-          if [ -z "${PREVIOUS_IMAGE:-}" ]; then
-
-            echo "No previous image available for rollback."
-
-            exit 0
-
-          fi
-
-          echo "Rolling back to previous image..."
-
-          docker rm -f travelmultiagent || true
-
-          docker run -d \
-            --name travelmultiagent \
-            --restart unless-stopped \
-            -p 8000:8000 \
-            "$PREVIOUS_IMAGE"
-
-          echo "Rollback container started."
-
-      # ----------------------------------------
-      # STEP 11: DEPLOYMENT SUMMARY
-      # ----------------------------------------
-
-      - name: Deployment Summary
-        if: success()
-        run: |
-          echo "================================"
-          echo "Travel Multi-Agent AI"
-          echo "Deployment Successful"
-          echo "================================"
-
-          docker ps --filter name=travelmultiagent
-
-      # ----------------------------------------
-      # STEP 12: DOCKER CLEANUP
-      # ----------------------------------------
-
-      - name: Docker Cleanup
-        if: success()
-        run: |
-          docker image prune -f
+          trap - ERR
+          docker rm "${CONTAINER}-old" 2>/dev/null || true
+          docker image prune -af
