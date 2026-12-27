@@ -1,5 +1,5 @@
 
-name: Atlas Enterprise AI CI/CD
+name: Travel Multi-Agent AI CI/CD
 
 on:
   push:
@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: atlas-deployment
+  group: travel-multiagent-deployment
   cancel-in-progress: false
 
 jobs:
@@ -59,7 +59,7 @@ jobs:
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ secrets.AWS_REGION }}
+          aws-region: ${{ vars.AWS_REGION }}
 
       - name: Login to Amazon ECR
         id: login-ecr
@@ -68,8 +68,9 @@ jobs:
       - name: Build and Push Docker Image
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-          ECR_REPOSITORY: ${{ secrets.ECR_REPOSITORY_NAME }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY_NAME }}
           IMAGE_TAG: ${{ github.sha }}
+
         run: |
           set -euo pipefail
 
@@ -79,9 +80,11 @@ jobs:
           IMAGE="$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
 
           echo "Building Docker image..."
+
           docker build -t "$IMAGE" .
 
-          echo "Pushing image to Amazon ECR..."
+          echo "Pushing Docker image to ECR..."
+
           docker push "$IMAGE"
 
           echo "Docker image pushed successfully"
@@ -95,6 +98,7 @@ jobs:
     needs: build-and-push-ecr-image
 
     runs-on: [self-hosted, linux, x64, travelmultiagent-ec2]
+
     environment: production
 
     steps:
@@ -108,21 +112,27 @@ jobs:
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ secrets.AWS_REGION }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      # ----------------------------------------
+      # LOGIN TO ECR
+      # ----------------------------------------
 
       - name: Login to Amazon ECR
         uses: aws-actions/amazon-ecr-login@v2
 
       # ----------------------------------------
-      # CONSTRUCT DOCKER IMAGE URI
+      # CONSTRUCT IMAGE URI
       # ----------------------------------------
 
       - name: Construct ECR Image URI
         id: image
+
         env:
-          AWS_REGION: ${{ secrets.AWS_REGION }}
-          ECR_REPOSITORY: ${{ secrets.ECR_REPOSITORY_NAME }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY_NAME }}
           IMAGE_TAG: ${{ github.sha }}
+
         run: |
           set -euo pipefail
 
@@ -135,86 +145,70 @@ jobs:
           IMAGE="${REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}"
 
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
           echo "ECR image URI constructed successfully"
 
       # ----------------------------------------
-      # PULL IMAGE
+      # PULL DOCKER IMAGE
       # ----------------------------------------
 
       - name: Pull Docker Image
         env:
           IMAGE: ${{ steps.image.outputs.image }}
+
         run: |
           set -euo pipefail
+
           docker pull "$IMAGE"
 
       # ----------------------------------------
-      # VALIDATE APPLICATION SECRETS
+      # VALIDATE APPLICATION CONFIGURATION
       # ----------------------------------------
 
       - name: Validate Application Secrets
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_REGION: ${{ secrets.AWS_REGION }}
-          S3_BUCKET: ${{ secrets.S3_BUCKET }}
+          ATEVE_API_KEY: ${{ secrets.ATEVE_API_KEY }}
+          ATEVE_BASE_URL: ${{ vars.ATEVE_BASE_URL }}
+          ATEVE_MEDIA_BASE_URL: ${{ vars.ATEVE_MEDIA_BASE_URL }}
 
-          BEDROCK_EMBED_MODEL: ${{ secrets.BEDROCK_EMBED_MODEL }}
-          BEDROCK_CHAT_MODEL: ${{ secrets.BEDROCK_CHAT_MODEL }}
-          EMBED_DIM: ${{ secrets.EMBED_DIM }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_MODEL: ${{ vars.GROQ_MODEL }}
+          LLM_PROVIDER: ${{ vars.LLM_PROVIDER }}
 
           PINECONE_API_KEY: ${{ secrets.PINECONE_API_KEY }}
-          PINECONE_INDEX_NAME: ${{ secrets.PINECONE_INDEX_NAME }}
-          PINECONE_CLOUD: ${{ secrets.PINECONE_CLOUD }}
-          PINECONE_REGION: ${{ secrets.PINECONE_REGION }}
-          PINECONE_READY_TIMEOUT: ${{ secrets.PINECONE_READY_TIMEOUT }}
-
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-
-          RIUS_API_KEY: ${{ secrets.RIUS_API_KEY }}
-          RIUS_SERVICE_NAME: ${{ secrets.RIUS_SERVICE_NAME }}
-          RIUS_DISABLED: ${{ secrets.RIUS_DISABLED }}
-          RIUS_CAPTURE_CONTENT: ${{ secrets.RIUS_CAPTURE_CONTENT }}
-
-          HITL_ENABLED: ${{ secrets.HITL_ENABLED }}
-          MEMORY_TURNS: ${{ secrets.MEMORY_TURNS }}
+          PINECONE_INDEX_NAME: ${{ vars.PINECONE_INDEX_NAME }}
+          PINECONE_CLOUD: ${{ vars.PINECONE_CLOUD }}
+          PINECONE_REGION: ${{ vars.PINECONE_REGION }}
 
         run: |
           set -euo pipefail
 
           REQUIRED=(
-            AWS_ACCESS_KEY_ID
-            AWS_SECRET_ACCESS_KEY
-            AWS_REGION
-            S3_BUCKET
-            BEDROCK_EMBED_MODEL
-            BEDROCK_CHAT_MODEL
-            EMBED_DIM
+            ATEVE_API_KEY
+            ATEVE_BASE_URL
+            ATEVE_MEDIA_BASE_URL
+            GROQ_API_KEY
+            GROQ_MODEL
+            LLM_PROVIDER
             PINECONE_API_KEY
             PINECONE_INDEX_NAME
             PINECONE_CLOUD
             PINECONE_REGION
-            PINECONE_READY_TIMEOUT
-            DATABASE_URL
-            RIUS_API_KEY
-            RIUS_SERVICE_NAME
-            RIUS_DISABLED
-            RIUS_CAPTURE_CONTENT
-            HITL_ENABLED
-            MEMORY_TURNS
           )
 
           for name in "${REQUIRED[@]}"; do
+
             if [ -z "${!name:-}" ]; then
-              echo "::error::Missing Environment Secret: $name"
+              echo "::error::Missing configuration: $name"
               exit 1
             fi
+
           done
 
-          echo "All required application secrets are available"
+          echo "All application configurations are available"
 
       # ----------------------------------------
-      # STOP EXISTING CONTAINER
+      # STOP OLD CONTAINER
       # ----------------------------------------
 
       - name: Stop Old Container
@@ -222,44 +216,28 @@ jobs:
           docker rm -f atlas-enterprise-ai || true
 
       # ----------------------------------------
-      # START NEW CONTAINER WITH GITHUB SECRETS
+      # START NEW CONTAINER
       # ----------------------------------------
 
       - name: Start New Container
         env:
           IMAGE: ${{ steps.image.outputs.image }}
 
-          # AWS
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_REGION: ${{ secrets.AWS_REGION }}
-          AWS_DEFAULT_REGION: ${{ secrets.AWS_REGION }}
-          S3_BUCKET: ${{ secrets.S3_BUCKET }}
+          # Ateve
+          ATEVE_API_KEY: ${{ secrets.ATEVE_API_KEY }}
+          ATEVE_BASE_URL: ${{ vars.ATEVE_BASE_URL }}
+          ATEVE_MEDIA_BASE_URL: ${{ vars.ATEVE_MEDIA_BASE_URL }}
 
-          # Bedrock
-          BEDROCK_EMBED_MODEL: ${{ secrets.BEDROCK_EMBED_MODEL }}
-          BEDROCK_CHAT_MODEL: ${{ secrets.BEDROCK_CHAT_MODEL }}
-          EMBED_DIM: ${{ secrets.EMBED_DIM }}
+          # Groq
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_MODEL: ${{ vars.GROQ_MODEL }}
+          LLM_PROVIDER: ${{ vars.LLM_PROVIDER }}
 
           # Pinecone
           PINECONE_API_KEY: ${{ secrets.PINECONE_API_KEY }}
-          PINECONE_INDEX_NAME: ${{ secrets.PINECONE_INDEX_NAME }}
-          PINECONE_CLOUD: ${{ secrets.PINECONE_CLOUD }}
-          PINECONE_REGION: ${{ secrets.PINECONE_REGION }}
-          PINECONE_READY_TIMEOUT: ${{ secrets.PINECONE_READY_TIMEOUT }}
-
-          # PostgreSQL
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-
-          # RIUS Observability
-          RIUS_API_KEY: ${{ secrets.RIUS_API_KEY }}
-          RIUS_SERVICE_NAME: ${{ secrets.RIUS_SERVICE_NAME }}
-          RIUS_DISABLED: ${{ secrets.RIUS_DISABLED }}
-          RIUS_CAPTURE_CONTENT: ${{ secrets.RIUS_CAPTURE_CONTENT }}
-
-          # Application
-          HITL_ENABLED: ${{ secrets.HITL_ENABLED }}
-          MEMORY_TURNS: ${{ secrets.MEMORY_TURNS }}
+          PINECONE_INDEX_NAME: ${{ vars.PINECONE_INDEX_NAME }}
+          PINECONE_CLOUD: ${{ vars.PINECONE_CLOUD }}
+          PINECONE_REGION: ${{ vars.PINECONE_REGION }}
 
         run: |
           set -euo pipefail
@@ -267,28 +245,20 @@ jobs:
           docker run -d \
             --name atlas-enterprise-ai \
             --restart unless-stopped \
-            -e AWS_ACCESS_KEY_ID \
-            -e AWS_SECRET_ACCESS_KEY \
-            -e AWS_REGION \
-            -e AWS_DEFAULT_REGION \
-            -e S3_BUCKET \
-            -e BEDROCK_EMBED_MODEL \
-            -e BEDROCK_CHAT_MODEL \
-            -e EMBED_DIM \
+            -e ATEVE_API_KEY \
+            -e ATEVE_BASE_URL \
+            -e ATEVE_MEDIA_BASE_URL \
+            -e GROQ_API_KEY \
+            -e GROQ_MODEL \
+            -e LLM_PROVIDER \
             -e PINECONE_API_KEY \
             -e PINECONE_INDEX_NAME \
             -e PINECONE_CLOUD \
             -e PINECONE_REGION \
-            -e PINECONE_READY_TIMEOUT \
-            -e DATABASE_URL \
-            -e RIUS_API_KEY \
-            -e RIUS_SERVICE_NAME \
-            -e RIUS_DISABLED \
-            -e RIUS_CAPTURE_CONTENT \
-            -e HITL_ENABLED \
-            -e MEMORY_TURNS \
             -p 8000:8000 \
             "$IMAGE"
+
+          echo "Application container started"
 
       # ----------------------------------------
       # VERIFY DEPLOYMENT
@@ -305,7 +275,9 @@ jobs:
             atlas-enterprise-ai | grep -qx true; then
 
             echo "::error::Container is not running"
+
             docker logs --tail 100 atlas-enterprise-ai
+
             exit 1
           fi
 
@@ -315,7 +287,7 @@ jobs:
             http://127.0.0.1:8000/ \
             > /dev/null
 
-          echo "Atlas Enterprise AI deployed successfully"
+          echo "Travel Multi-Agent AI deployed successfully"
 
       # ----------------------------------------
       # CLEANUP
