@@ -31,3 +31,4 @@ rails:
   output:
     flows:
       - self check output
+
