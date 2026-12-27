@@ -59,7 +59,7 @@ jobs:
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ vars.AWS_REGION }}
+          aws-region: ${{ secrets.AWS_REGION }}
 
       - name: Login to Amazon ECR
         id: login-ecr
@@ -83,7 +83,7 @@ jobs:
 
           docker build -t "$IMAGE" .
 
-          echo "Pushing Docker image to ECR..."
+          echo "Pushing Docker image to Amazon ECR..."
 
           docker push "$IMAGE"
 
@@ -112,7 +112,7 @@ jobs:
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ vars.AWS_REGION }}
+          aws-region: ${{ secrets.AWS_REGION }}
 
       # ----------------------------------------
       # LOGIN TO ECR
@@ -129,7 +129,7 @@ jobs:
         id: image
 
         env:
-          AWS_REGION: ${{ vars.AWS_REGION }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
           ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY_NAME }}
           IMAGE_TAG: ${{ github.sha }}
 
@@ -165,7 +165,7 @@ jobs:
       # VALIDATE APPLICATION CONFIGURATION
       # ----------------------------------------
 
-      - name: Validate Application Secrets
+      - name: Validate Application Configuration
         env:
           ATEVE_API_KEY: ${{ secrets.ATEVE_API_KEY }}
           ATEVE_BASE_URL: ${{ vars.ATEVE_BASE_URL }}
@@ -197,12 +197,10 @@ jobs:
           )
 
           for name in "${REQUIRED[@]}"; do
-
             if [ -z "${!name:-}" ]; then
               echo "::error::Missing configuration: $name"
               exit 1
             fi
-
           done
 
           echo "All application configurations are available"
