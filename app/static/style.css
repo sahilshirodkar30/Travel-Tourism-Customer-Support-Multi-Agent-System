@@ -1,4 +1,79 @@
-*{box-sizing:border-box}body{margin:0;background:#f1f5f9;color:#183047;font:16px/1.6 system-ui,sans-serif}header{background:#12334a;color:white;padding:18px max(5vw,20px);display:flex;justify-content:space-between;gap:12px}header span,.muted{font-size:13px;color:#64748b}header span{color:#c6e3e6}main{max-width:1200px;margin:auto;padding:28px 20px}.intro{padding:18px 0 26px}h1{font-size:clamp(28px,4vw,44px);line-height:1.15;margin:8px 0}h2{font-size:19px;margin:0 0 16px}.eyebrow{font-size:12px;letter-spacing:2px;color:#087d78;font-weight:700}.layout{display:grid;grid-template-columns:1.4fr 1fr;gap:20px;align-items:start}.panel{background:white;border:1px solid #dce5eb;border-radius:16px;padding:24px;min-width:0}label{display:block;font-weight:600}textarea,input,select,button{font:inherit}textarea,input:not([type=checkbox]),select{border:1px solid #cbd5e1;border-radius:8px;padding:12px;width:100%;background:white}textarea{min-height:100px;resize:vertical}.check{font-size:13px;font-weight:400;margin:12px 0}button{background:#087d78;color:white;border:0;border-radius:8px;padding:10px 18px;cursor:pointer;font-weight:600}button:disabled{opacity:.5;cursor:wait}.message{white-space:pre-wrap;overflow-wrap:anywhere;padding:14px;border-radius:10px;background:#f0f6f7;margin:12px 0}.user{background:#e1f2ee}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:320px;overflow:auto}details{border-top:1px solid #e2e8f0;padding:12px 0}summary{cursor:pointer}a{color:#087d78;overflow-wrap:anywhere}.source{border-top:1px solid #e2e8f0;padding:12px 0;font-size:14px}@media(max-width:760px){.layout{grid-template-columns:1fr}.panel{padding:16px}}
+:root{--bg:#000;--soft:#1f1f1f;--hover:#2a2a2a;--line:#262626;--text:#ececec;--muted:#9b9b9b;--blue:#2f6fd6;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;overflow:hidden}
+body{background:var(--bg);color:var(--text);font:16px/1.65 "Segoe UI",system-ui,-apple-system,sans-serif}
+button,textarea{font:inherit;color:inherit}
+button,summary{cursor:pointer}
+button:disabled{opacity:.4;cursor:wait}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+a{color:#7ab0ff;overflow-wrap:anywhere}
+.app{display:flex;height:100vh;height:100dvh}
 
-/* Keep the conversation inside its own scrolling viewport. */
-.chat-panel{display:flex;flex-direction:column;height:clamp(460px,72dvh,850px);min-height:0;overflow:hidden}.chat-panel h2,.chat-panel form,.chat-panel>.muted{flex-shrink:0}.chat-panel>.muted{margin:8px 0 0}#messages{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-right:8px;scrollbar-gutter:stable}#chat{border-top:1px solid #e2e8f0;padding-top:12px}#chat textarea{min-height:64px;height:72px;max-height:120px;resize:none}#messages button{margin:4px 8px 4px 0}.activity-panel{max-height:clamp(460px,72dvh,850px);overflow-y:auto;overscroll-behavior:contain}@media(max-width:760px){.chat-panel{height:clamp(420px,80dvh,750px)}.activity-panel{max-height:60dvh}}
+/* Sidebar */
+#sidebar{width:260px;flex:none;display:flex;flex-direction:column;padding:10px 8px;border-right:1px solid var(--line);background:var(--bg)}
+.brand{display:flex;justify-content:space-between;align-items:center;padding:4px 10px 14px;font-size:19px}
+.icon{width:36px;height:36px;border:0;border-radius:8px;background:none;font-size:20px;color:var(--muted)}
+.icon:hover,.item:hover,.recent:hover{background:var(--hover)}
+.item{border:0;border-radius:10px;background:none;padding:8px 12px;font-size:14px;text-align:left}
+.new{display:flex;gap:10px;background:var(--soft)}
+.history{flex:1;overflow-y:auto;margin-top:12px}
+h3{font-size:14px;font-weight:600;color:var(--muted);margin:0;padding:8px 12px}
+.recent{display:block;width:100%;border:0;border-radius:10px;background:none;padding:7px 12px;font-size:14px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.open-side{visibility:hidden}
+
+/* Conversation */
+.chat{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+header{display:flex;justify-content:space-between;padding:10px 14px}
+.activity{color:#7ab0ff}
+#messages{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:16px max(16px,calc((100% - 768px)/2))}
+.message{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 28px}
+.user{width:fit-content;max-width:75%;margin-left:auto;background:var(--soft);padding:10px 18px;border-radius:22px}
+.message.loading{color:var(--muted);animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
+#messages>p{color:#ff8a80}
+#messages>div:not(.message){margin:-12px 0 28px}
+#messages button{margin-right:8px;background:var(--text);color:#000;border:0;border-radius:18px;padding:6px 18px}
+#messages button+button{background:var(--soft);color:var(--text)}
+
+/* Empty state: greeting and input in the middle */
+h1{display:none;font-size:28px;font-weight:500;text-align:center;margin:0 16px 30px}
+.empty{justify-content:center}
+.empty header{margin-bottom:auto}
+.empty #messages{display:none}
+.empty h1{display:block}
+.empty .dock{margin-bottom:auto;padding-bottom:70px}
+.note{font-size:12px;color:var(--muted);text-align:center;margin:8px 0 0}
+.empty .note{visibility:hidden}
+
+/* Pill input. Send stays the only <button> in the form, as app.js expects */
+.dock{width:100%;max-width:800px;margin:0 auto;padding:0 16px calc(8px + env(safe-area-inset-bottom))}
+#chat{display:flex;align-items:flex-end;gap:8px;background:var(--soft);border:1px solid var(--line);border-radius:32px;padding:10px}
+#question{flex:1;min-width:0;border:0;outline:0;resize:none;background:none;max-height:200px;padding:8px 4px}
+.plus{position:relative}
+.plus summary{list-style:none;width:42px;height:42px;border-radius:50%;display:grid;place-items:center;font-size:28px;font-weight:300}
+.plus summary::-webkit-details-marker{display:none}
+.plus summary:hover,.plus[open] summary{background:var(--hover)}
+.menu{position:absolute;bottom:52px;left:0;width:max-content;max-width:75vw;display:flex;gap:8px;align-items:center;background:var(--soft);border:1px solid var(--hover);border-radius:14px;padding:12px 14px;font-size:14px}
+.plus:has(input:checked) summary{color:#7ab0ff}
+.send{width:44px;height:44px;flex:none;border:0;border-radius:50%;background:var(--blue);color:#fff;font-size:22px}
+
+/* Activity panel */
+aside{display:none;width:360px;flex:none;overflow-y:auto;padding:16px;background:#0d0d0d;border-left:1px solid var(--line);font-size:14px}
+.show-activity aside{display:block}
+h2{font-size:16px;margin:0 0 12px}
+aside details,.source{border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:300px;overflow:auto}
+.muted{color:var(--muted)}
+
+/* side-toggled: hides the sidebar on desktop, shows it on mobile */
+@media (min-width:861px){
+  .side-toggled #sidebar{display:none}
+  .side-toggled .open-side{visibility:visible}
+}
+@media (max-width:860px){
+  #sidebar{display:none;position:fixed;inset:0 auto 0 0;z-index:3}
+  .side-toggled #sidebar{display:flex}
+  .open-side{visibility:visible}
+  aside{position:fixed;top:56px;right:0;bottom:0;width:min(360px,100%);z-index:2}
+}
+@media (prefers-reduced-motion:reduce){.message.loading{animation:none}}

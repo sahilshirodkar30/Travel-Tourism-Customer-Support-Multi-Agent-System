@@ -1,5 +1,57 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Travel Support AI</title><link rel="stylesheet" href="/static/style.css"><script src="/static/app.js" defer></script></head><body>
-<header><strong>✈ Travel Support AI</strong><span>LangGraph · Ateve</span></header><main><section class="intro"><p class="eyebrow">YOUR AI TRAVEL ASSISTANT</p><h1>How can we help you travel?</h1><p>Ask about disruptions, visa updates, booking guidance or destinations.</p></section>
-<div class="layout"><section class="panel chat-panel"><h2>Customer support</h2><div id="messages" aria-live="polite"></div><form id="chat"><label for="question">Your travel question</label><textarea id="question" required maxlength="4000" placeholder="Are there any disruptions at Heathrow Airport today?"></textarea><label class="check"><input type="checkbox" id="compare"> Compare full text vs Highlights (extra LLM call)</label><button>Send</button></form><p class="muted">Demo mode · No live booking transactions. Use sample booking references only.</p></section>
-<aside class="panel activity-panel"><h2>Agent activity</h2><div id="trace">Ask a question to see the workflow.</div><div id="sources"></div><details><summary>Raw Ateve results</summary><pre id="raw"></pre></details><details><summary>Evidence sent to LLM</summary><pre id="context"></pre></details><div id="tokens"></div></aside></div>
-</main></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Travel Support AI</title>
+  <link rel="stylesheet" href="/static/style.css?v=2">
+  <script src="/static/app.js" defer></script>
+  <script src="/static/ui.js?v=2" defer></script>
+</head>
+<body>
+  <div class="app">
+    <nav id="sidebar" aria-label="Sidebar">
+      <div class="brand">
+        <strong>Travel AI</strong>
+        <button type="button" class="icon" data-side aria-label="Close sidebar">◧</button>
+      </div>
+      <button type="button" class="item new" id="newChat"><span aria-hidden="true">✎</span> New chat</button>
+      <div class="history">
+        <h3>Recent questions</h3>
+        <div id="recents"></div>
+      </div>
+    </nav>
+
+    <main class="chat empty" id="chatArea">
+      <header>
+        <button type="button" class="icon open-side" data-side aria-label="Open sidebar">◧</button>
+        <button type="button" class="item activity" id="toggle" aria-expanded="false" aria-controls="activity">Agent activity</button>
+      </header>
+
+      <div id="messages" aria-live="polite"></div>
+      <h1>How can I help you travel?</h1>
+
+      <div class="dock">
+        <form id="chat">
+          <details class="plus">
+            <summary aria-label="Options">+</summary>
+            <label class="menu"><input type="checkbox" id="compare"> Compare full text vs highlights (extra LLM call)</label>
+          </details>
+          <textarea id="question" required maxlength="4000" rows="1" aria-label="Your travel question" placeholder="Ask Travel AI"></textarea>
+          <button class="send" aria-label="Send">↑</button>
+        </form>
+        <p class="note">Demo mode. No live bookings; use sample booking references only.</p>
+      </div>
+    </main>
+
+    <aside id="activity" aria-label="Agent activity">
+      <h2>Agent activity</h2>
+      <div id="trace">Ask a question to see the workflow.</div>
+      <div id="sources"></div>
+      <details><summary>Raw Ateve results</summary><pre id="raw"></pre></details>
+      <details><summary>Evidence sent to LLM</summary><pre id="context"></pre></details>
+      <div id="tokens"></div>
+    </aside>
+  </div>
+</body>
+</html>
